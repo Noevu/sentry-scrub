@@ -72,7 +72,8 @@ const SAFE_NUM_KEYS = new Set<string>([
 ]);
 
 // Format-detectable PII inside free strings.
-const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Bounded lengths: otherwise a long run without `@` is read again from every position.
+const EMAIL_RE = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,63}/g;
 const AHV_RE = /\b756[.\s]?\d{4}[.\s]?\d{4}[.\s]?\d{2}\b/g;
 const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){10,30}\b/g;
 // Secret query params (incl. the CMS live-preview `?token=` param). The leading

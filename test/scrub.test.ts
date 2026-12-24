@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createBeforeSend, createBeforeBreadcrumb, normalizeGlitchtipDsn } from '../src/index';
-import { scrubEvent, scrubValue, REDACTED, REDACTED_NUM, type ScrubEvent } from '../src/scrub';
+import { scrubEvent, scrubValue, maskString, REDACTED, REDACTED_NUM, type ScrubEvent } from '../src/scrub';
 
 // A salary value used throughout. It is a bare integer — NOT regex-detectable,
 // which is the whole reason the scrubber works by key-path allowlist, not pattern.
@@ -234,6 +234,106 @@ describe('format masking', () => {
 		expect(msg).toContain('[ahv]');
 		expect(msg).toContain('[iban]');
 		expect(msg).not.toContain(EMAIL);
+	});
+});
+
+describe('e-mail mask with bounded lengths', () => {
+	const SIZE = 200_000;
+	const LIMIT_MS = 900;
+	// the pattern up to 1.0.1, the reference for normal input
+	const FORMER_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
+	const fill = (unit: string) => unit.repeat(Math.ceil(SIZE / unit.length)).slice(0, SIZE);
+
+	function timed<T>(run: () => T): { out: T; ms: number } {
+		const start = performance.now();
+		const out = run();
+		return { out, ms: performance.now() - start };
+	}
+
+	const LONG_SHAPES: [string, string][] = [
+		['a run of letters', 'a'],
+		['letters alternating with dots', 'a.'],
+		['letters alternating with @', 'a@'],
+		['blocks of 64 letters, @, 255 letters', `${'a'.repeat(64)}@${'a'.repeat(255)}`],
+	];
+
+	it.each(LONG_SHAPES)('maskString stays fast and changes nothing on %s', (_label, unit) => {
+		const input = fill(unit);
+		const { out, ms } = timed(() => maskString(input));
+		expect(ms).toBeLessThan(LIMIT_MS);
+		expect(out === input).toBe(true);
+	});
+
+	it.each(LONG_SHAPES)('beforeSend stays fast and changes nothing on %s', (_label, unit) => {
+		const input = fill(unit);
+		const event: ScrubEvent = {
+			exception: { values: [{ value: input }] },
+			request: { headers: { 'X-Debug': input } },
+			extra: { note: input },
+		};
+		const { out, ms } = timed(() => createBeforeSend()(event));
+		// three strings of SIZE characters, so three times the limit
+		expect(ms).toBeLessThan(3 * LIMIT_MS);
+		expect(out!.exception!.values![0]!.value === input).toBe(true);
+		expect((out!.request as any).headers['X-Debug'] === input).toBe(true);
+		expect(out!.extra!.note === input).toBe(true);
+	});
+
+	it.each([
+		['address in a log line', `2026-12-24 10:00:00 ERROR request failed for ${EMAIL} (status 500)`],
+		['adjacent addresses and punctuation', 'a@b.ch_x@c.de, <Erika.Muster+news@sub.domain-1.example.co.uk>; end.'],
+		['longest usual parts', `${'a'.repeat(64)}@${'b'.repeat(63)}.${'c'.repeat(63)}.example.museum`],
+		['stack trace with a scoped package', 'at run (/app/node_modules/@scope/pkg/index.js:1:1)'],
+		['host without a dot', 'connect failed for user@localhost'],
+		['price with @', '3 @ 4.50 CHF'],
+		['several addresses', 'to=a.b@example.ch cc=c_d%e@mail.example.com bcc=f-g+h@x.io'],
+		['umlauts around an address', 'Grüezi müller@example.ch für Zürich, äüö info@example.ch éàè'],
+	])('masks like the former pattern: %s', (_label, text) => {
+		expect(maskString(text)).toBe(text.replace(FORMER_EMAIL_RE, '[email]'));
+	});
+
+	it('masks only the last 64 characters of a longer local part (no real address has that)', () => {
+		expect(maskString(`${'z'.repeat(6)}${'a'.repeat(64)}@example.ch`)).toBe('zzzzzz[email]');
+	});
+
+	// The other patterns, each on long input shaped like its own prefix.
+	it.each([
+		['the prefix digits', '756'],
+		['the prefix digits with separators', '756 1234.5678 '],
+	])('AHV pattern stays fast on %s', (_label, unit) => {
+		const input = fill(unit);
+		expect(timed(() => maskString(input)).ms).toBeLessThan(LIMIT_MS);
+	});
+
+	it.each([
+		['short groups after the prefix', 'CH12 AB3D '],
+		['single spaces that never end on a boundary', `CH12${' A'.repeat(31)}a `],
+		['one long run after the prefix', `CH12${'A 1 '.repeat(SIZE / 4)}`],
+	])('IBAN pattern stays fast on %s', (_label, unit) => {
+		const input = fill(unit);
+		expect(timed(() => maskString(input)).ms).toBeLessThan(LIMIT_MS);
+	});
+
+	it.each([
+		['keys after ? without a value', '?token'],
+		['a run of &', '&'],
+		['keys after & without a value', '&token'],
+		['keys with an empty value', '?token='],
+	])('secret query pattern stays fast on %s', (_label, unit) => {
+		const input = fill(unit);
+		expect(timed(() => maskString(input)).ms).toBeLessThan(LIMIT_MS);
+	});
+
+	it.each([
+		['no @', `x://${fill('a')}`],
+		['many colons, no @', `x://a${fill(':')}`],
+		['@ and a trailing line break', `x://a@${fill('b')}\n`],
+		['no scheme separator', fill('x')],
+	])('normalizeGlitchtipDsn stays fast on long input: %s', (_label, input) => {
+		const { out, ms } = timed(() => normalizeGlitchtipDsn(input));
+		expect(ms).toBeLessThan(LIMIT_MS);
+		expect(out === input).toBe(true);
 	});
 });
 

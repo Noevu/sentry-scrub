@@ -1,6 +1,6 @@
 {
 	"name": "@noevu/sentry-scrub",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "Fail-closed PII scrubber for Sentry/GlitchTip events (server-side). Scrubs request data, console breadcrumbs, stack-frame locals, exception messages, source-context lines, and numbers by key-path allowlist; de-dashes GlitchTip DSNs.",
 	"type": "module",
 	"main": "./dist/index.cjs",
