@@ -56,7 +56,7 @@ describe('request data', () => {
 			request: { query_string: 'token=PAYLOAD_PREVIEW_SECRET&slug=home' },
 		})!;
 		expect((first.request as any).query_string).not.toContain('PAYLOAD_PREVIEW_SECRET');
-		expect((first.request as any).query_string).toContain('[stripped]');
+		expect((first.request as any).query_string).toBe(REDACTED);
 
 		// bare single secret param, no separators at all
 		const bare = createBeforeSend()({
@@ -93,15 +93,15 @@ describe('exception message (issue title source)', () => {
 
 describe('normalizeGlitchtipDsn', () => {
 	it('strips dashes from a dashed-UUID GlitchTip public key so the SDK can parse it', () => {
-		const dashed = 'https://053703c0-1bdf-49f7-8a9a-aece4b0e8e7f@errors.noevu.dev/1';
+		const dashed = 'https://00000000-0000-4000-8000-0123456789ab@errors.example.com/1';
 		const fixed = normalizeGlitchtipDsn(dashed);
-		expect(fixed).toBe('https://053703c01bdf49f78a9aaece4b0e8e7f@errors.noevu.dev/1');
+		expect(fixed).toBe('https://000000000000400080000123456789ab@errors.example.com/1');
 		// Sentry DSN public-key regex group is (\w+) — must contain no dash.
 		expect(fixed!.split('@')[0].replace('https://', '')).toMatch(/^\w+$/);
 	});
 
 	it('is idempotent and leaves a clean DSN / non-DSN untouched', () => {
-		const clean = 'https://abc123@errors.noevu.dev/2';
+		const clean = 'https://abc123@errors.example.com/2';
 		expect(normalizeGlitchtipDsn(clean)).toBe(clean);
 		expect(normalizeGlitchtipDsn(normalizeGlitchtipDsn(clean))).toBe(clean);
 		expect(normalizeGlitchtipDsn(undefined)).toBeUndefined();

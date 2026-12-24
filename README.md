@@ -33,19 +33,23 @@ import { createBeforeSend, createBeforeBreadcrumb, normalizeGlitchtipDsn } from 
 Sentry.init({
   dsn: normalizeGlitchtipDsn(process.env.GLITCHTIP_DSN),
   sendDefaultPii: false,
-  tracesSampleRate: 0,
   beforeSend: createBeforeSend(),
+  beforeSendTransaction: () => null,
   beforeBreadcrumb: createBeforeBreadcrumb(),
 });
 ```
 
 Import it at the **top** of your init file so it resolves before `Sentry.init()`.
 
+Leave `tracesSampleRate` out, do not set it to `0`: `0` still counts as tracing
+configured, and a caller's sampled trace header wins. With tracing in use, pass
+`createBeforeSend()` as `beforeSendTransaction` instead.
+
 ## What it scrubs
 
 - **Request data** — bodies dropped, form fields (incl. salary/income) stripped,
-  cookies + `Authorization` removed, secret query params (`token`/`secret`/… incl.
-  start-of-string) masked.
+  cookies + `Authorization` removed, secret params (`token`/`secret`/… incl.
+  start-of-string) masked in any string.
 - **Console breadcrumbs** — dropped (existing routes often `console.log` PII).
 - **Stack-frame locals / `extra` / `contexts`** — numbers redacted unless under a
   known-safe debug key (`status`, `durationMs`, `line`, …); a bare salary number is
@@ -53,6 +57,14 @@ Import it at the **top** of your init file so it resolves before `Sentry.init()`
 - **Exception message** (`exception.values[].value` — GlitchTip's issue title) and
   **source-context lines** — email / IBAN / AHV masked.
 - Format-detectable PII — `email`, `IBAN`, Swiss `AHV` (`756.xxxx.xxxx.xx`).
+- **Addresses** — query and fragment are removed from addresses in URL fields,
+  headers, breadcrumbs, spans and free text; query fields are replaced as a whole.
+  Values in the **path** itself (`/reset/<value>`) are not detected, nor the words
+  behind an unencoded space in the last value of free text (`?name=Anna Muster`),
+  nor unencoded JSON in an address between double quotes.
+- Streamed spans (the default with tracing in `@sentry/node` 11) do not pass through
+  `beforeSend`: with tracing on, set `traceLifecycle: 'static'`.
+- User feedback, logs, metrics, attachments and check-ins do not pass `beforeSend`.
 
 `normalizeGlitchtipDsn` de-dashes GlitchTip's UUID public key — the Sentry SDK DSN
 parser uses `(\w+)`, which rejects `-`, silently disabling the transport.

@@ -1,21 +1,25 @@
-// @noelboss/sentry-scrub — public API.
+// @noevu/sentry-scrub — public API.
 //
 // FAIL-CLOSED: the consuming app imports this at the top of its Sentry init file
 // so it resolves BEFORE `Sentry.init()` runs. If scrubbing throws for any reason,
 // `beforeSend` returns null (the event is dropped) — a captured error must never
 // become the leak we were preventing.
 //
-//   import { createBeforeSend, createBeforeBreadcrumb } from '@noelboss/sentry-scrub';
+//   import { createBeforeSend, createBeforeBreadcrumb } from '@noevu/sentry-scrub';
 //   Sentry.init({
-//     dsn: process.env.VRM_GLITCHTIP_DSN_FRONTEND,
+//     dsn: process.env.GLITCHTIP_DSN,
 //     sendDefaultPii: false,
-//     tracesSampleRate: 0,
 //     beforeSend: createBeforeSend(),
+//     beforeSendTransaction: () => null,
 //     beforeBreadcrumb: createBeforeBreadcrumb(),
 //   });
+//
+// Leave `tracesSampleRate` out, do not set it to 0: 0 still counts as tracing
+// configured, and a caller's sampled trace header wins. With tracing in use, pass
+// `createBeforeSend()` as `beforeSendTransaction` instead.
 
 import {
-	scrubEvent,
+	scrubbedCopy,
 	scrubBreadcrumb,
 	type ScrubEvent,
 	type ScrubBreadcrumb,
@@ -26,6 +30,7 @@ export {
 	scrubBreadcrumb,
 	scrubValue,
 	maskString,
+	cutAddresses,
 	normalizeGlitchtipDsn,
 	REDACTED,
 	REDACTED_NUM,
@@ -37,7 +42,7 @@ export function createBeforeSend(): (event: ScrubEvent | null) => ScrubEvent | n
 	return function beforeSend(event) {
 		try {
 			if (!event) return event;
-			return scrubEvent(event);
+			return scrubbedCopy(event);
 		} catch {
 			return null; // fail closed
 		}
@@ -49,7 +54,7 @@ export function createBeforeBreadcrumb(): (b: ScrubBreadcrumb | null) => ScrubBr
 		try {
 			if (!breadcrumb) return breadcrumb;
 			if (breadcrumb.category === 'console') return null; // PII rides along on console crumbs
-			return scrubBreadcrumb(breadcrumb);
+			return scrubBreadcrumb({ ...breadcrumb });
 		} catch {
 			return null; // fail closed
 		}
